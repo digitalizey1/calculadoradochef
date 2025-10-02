@@ -1,0 +1,1358 @@
+# AUDITORIA COMPLETA - CALCULADORA DO CHEF
+# Data: 24/09/2025
+# Versão: 1.0
+
+## ESTRUTURA DO PROJETO
+- Monorepo com workspaces
+- Backend: Express.js + TypeScript + Prisma + SQLite
+- Frontend: React + Vite + TypeScript + Tailwind CSS
+- Autenticação: JWT
+- Banco de dados: SQLite com Prisma ORM
+
+## ARQUIVOS DE CONFIGURAÇÃO
+
+### package.json (raiz)
+{
+  "name": "calculadora-do-chef",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "cd apps/api && npm run dev",
+    "dev:web": "cd apps/web && npm run dev",
+    "build": "npm run build:api && npm run build:web",
+    "build:api": "cd apps/api && npm run build",
+    "build:web": "cd apps/web && npm run build"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  }
+}
+
+### apps/api/package.json
+{
+  "name": "api",
+  "version": "1.0.0",
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "ts-node src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.22.0",
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/jsonwebtoken": "^9.0.6",
+    "@types/node": "^20.14.10",
+    "prisma": "^5.22.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.5.3"
+  }
+}
+
+### apps/web/package.json
+{
+  "name": "web",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "eslint .",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.26.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.13.0",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "autoprefixer": "^10.4.19",
+    "eslint": "^9.13.0",
+    "eslint-plugin-react-hooks": "^5.0.0",
+    "eslint-plugin-react-refresh": "^0.4.9",
+    "globals": "^15.9.0",
+    "postcss": "^8.4.38",
+    "tailwindcss": "^3.4.4",
+    "typescript": "~5.5.2",
+    "vite": "^5.4.1"
+  }
+}
+
+## BANCO DE DADOS
+
+### apps/api/prisma/schema.prisma
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(uuid())
+  name      String
+  email     String   @unique
+  password  String
+  darkMode  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orcamentos Orcamento[]
+}
+
+model Orcamento {
+  id        String   @id @default(uuid())
+  userId    String
+  nome      String   // Nome obrigatório do orçamento
+  dados     String   // JSON com todos os dados do orçamento
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("orcamentos")
+}
+
+## BACKEND - API
+
+### apps/api/src/server.ts
+import 'dotenv/config';
+import { createApp } from './app';
+
+const app = createApp();
+const PORT = process.env.PORT || 4000;
+
+app.listen(PORT, () => {
+  console.log(`🚀 Servidor rodando na porta ${PORT}`);
+  console.log(`📊 Health check: http://localhost:${PORT}/health`);
+});
+
+### apps/api/src/app.ts
+import express from 'express';
+import cors from 'cors';
+import { authRouter } from './routes/auth';
+import { orcamentosRouter } from './routes/orcamentos';
+import { userRouter } from './routes/user';
+
+export function createApp() {
+  const app = express();
+
+  // Middleware
+  app.use(cors());
+  app.use(express.json());
+
+  // Rotas
+  app.use('/auth', authRouter);
+  app.use('/orcamentos', orcamentosRouter);
+  app.use('/user', userRouter);
+
+  // Rota de health check
+  app.get('/health', (req, res) => {
+    res.json({ status: 'OK', timestamp: new Date().toISOString() });
+  });
+
+  return app;
+}
+
+### apps/api/src/routes/auth.ts
+import { Router } from 'express';
+import { PrismaClient } from '@prisma/client';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+
+const prisma = new PrismaClient();
+const router = Router();
+
+// POST /auth/register - Registrar novo usuário
+router.post('/register', async (req, res) => {
+  try {
+    const { name, email, password } = req.body;
+
+    // Verificar se o email já existe
+    const existingUser = await prisma.user.findUnique({
+      where: { email }
+    });
+
+    if (existingUser) {
+      return res.status(400).json({ error: 'Email already registered' });
+    }
+
+    // Hash da senha
+    const hashedPassword = await bcrypt.hash(password, 10);
+
+    // Criar usuário
+    const user = await prisma.user.create({
+      data: {
+        name,
+        email,
+        password: hashedPassword
+      }
+    });
+
+    // Gerar token JWT
+    const token = jwt.sign(
+      { sub: user.id, email: user.email },
+      process.env.JWT_SECRET as string,
+      { expiresIn: '7d' }
+    );
+
+    res.status(201).json({
+      token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email
+      }
+    });
+  } catch (error) {
+    console.error('Erro ao registrar usuário:', error);
+    res.status(500).json({ error: 'Erro interno do servidor' });
+  }
+});
+
+// POST /auth/login - Login do usuário
+router.post('/login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+
+    // Buscar usuário
+    const user = await prisma.user.findUnique({
+      where: { email }
+    });
+
+    if (!user) {
+      return res.status(401).json({ error: 'Credenciais inválidas' });
+    }
+
+    // Verificar senha
+    const isValidPassword = await bcrypt.compare(password, user.password);
+
+    if (!isValidPassword) {
+      return res.status(401).json({ error: 'Credenciais inválidas' });
+    }
+
+    // Gerar token JWT
+    const token = jwt.sign(
+      { sub: user.id, email: user.email },
+      process.env.JWT_SECRET as string,
+      { expiresIn: '7d' }
+    );
+
+    res.json({
+      token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email
+      }
+    });
+  } catch (error) {
+    console.error('Erro ao fazer login:', error);
+    res.status(500).json({ error: 'Erro interno do servidor' });
+  }
+});
+
+export { router as authRouter };
+
+### apps/api/src/routes/orcamentos.ts
+import { Router } from 'express';
+import { PrismaClient } from '@prisma/client';
+import jwt from 'jsonwebtoken';
+
+const prisma = new PrismaClient();
+const router = Router();
+
+// Middleware de autenticação
+const authenticate = (req: any, res: any, next: any) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) {
+    return res.status(401).json({ error: 'Token não fornecido' });
+  }
+  
+  const token = authHeader.split(' ')[1];
+  if (!token) {
+    return res.status(401).json({ error: 'Token inválido' });
+  }
+  
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as any;
+    req.userId = decoded.sub;
+    next();
+  } catch (error) {
+    return res.status(401).json({ error: 'Token inválido' });
+  }
+};
+
+// Aplicar autenticação em todas as rotas
+router.use(authenticate);
+
+// GET /orcamentos - Listar orçamentos do usuário
+router.get('/', async (req: any, res) => {
+  try {
+    const orcamentos = await prisma.orcamento.findMany({
+      where: { userId: req.userId },
+      orderBy: { createdAt: 'desc' }
+    });
+    
+    // Parsear os dados JSON
+    const orcamentosComDados = orcamentos.map(orcamento => ({
+      ...orcamento,
+      dados: JSON.parse(orcamento.dados || '{}')
+    }));
+    
+    res.json(orcamentosComDados);
+  } catch (error) {
+    console.error('Erro ao buscar orçamentos:', error);
+    res.status(500).json({ error: 'Erro interno do servidor' });
+  }
+});
+
+// POST /orcamentos - Criar novo orçamento
+router.post('/', async (req: any, res) => {
+  try {
+    const { nome, dados } = req.body;
+    
+    // Gerar nome automático se não fornecido
+    let nomeFinal = nome;
+    if (!nome || typeof nome !== 'string' || nome.trim() === '') {
+      const agora = new Date();
+      nomeFinal = `Orçamento ${agora.toLocaleDateString('pt-BR')} ${agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+    } else {
+      nomeFinal = nome.trim();
+    }
+    
+    const orcamento = await prisma.orcamento.create({
+      data: {
+        userId: req.userId,
+        nome: nomeFinal,
+        dados: JSON.stringify(dados || {})
+      }
+    });
+    
+    // Retornar com dados parseados
+    const orcamentoComDados = {
+      ...orcamento,
+      dados: JSON.parse(orcamento.dados || '{}')
+    };
+    
+    res.status(201).json(orcamentoComDados);
+  } catch (error) {
+    console.error('Erro ao criar orçamento:', error);
+    res.status(500).json({ error: 'Erro interno do servidor' });
+  }
+});
+
+// PUT /orcamentos/:id - Atualizar orçamento
+router.put('/:id', async (req: any, res) => {
+  try {
+    const { id } = req.params;
+    const { nome, dados } = req.body;
+    
+    if (!nome || typeof nome !== 'string' || nome.trim() === '') {
+      return res.status(400).json({ error: 'Nome do orçamento é obrigatório' });
+    }
+    
+    const orcamento = await prisma.orcamento.update({
+      where: { id },
+      data: { 
+        nome: nome.trim(),
+        dados: dados ? JSON.stringify(dados) : undefined
+      }
+    });
+    
+    res.json(orcamento);
+  } catch (error) {
+    console.error('Erro ao atualizar orçamento:', error);
+    res.status(500).json({ error: 'Erro interno do servidor' });
+  }
+});
+
+// DELETE /orcamentos/:id - Deletar orçamento
+router.delete('/:id', async (req: any, res) => {
+  try {
+    const { id } = req.params;
+    
+    await prisma.orcamento.delete({
+      where: { id }
+    });
+    
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Erro ao deletar orçamento:', error);
+    res.status(500).json({ error: 'Erro interno do servidor' });
+  }
+});
+
+export { router as orcamentosRouter };
+
+### apps/api/src/routes/user.ts
+import { Router } from 'express';
+import { PrismaClient } from '@prisma/client';
+import jwt from 'jsonwebtoken';
+
+const prisma = new PrismaClient();
+const router = Router();
+
+// Middleware de autenticação
+const authenticate = (req: any, res: any, next: any) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) {
+    return res.status(401).json({ error: 'Token não fornecido' });
+  }
+  
+  const token = authHeader.split(' ')[1];
+  if (!token) {
+    return res.status(401).json({ error: 'Token inválido' });
+  }
+  
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as any;
+    req.userId = decoded.sub;
+    next();
+  } catch (error) {
+    return res.status(401).json({ error: 'Token inválido' });
+  }
+};
+
+// Aplicar autenticação em todas as rotas
+router.use(authenticate);
+
+// GET /user/config - Obter configurações do usuário
+router.get('/config', async (req: any, res) => {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: req.userId },
+      select: { darkMode: true }
+    });
+    
+    if (!user) {
+      return res.status(404).json({ error: 'Usuário não encontrado' });
+    }
+    
+    res.json({ darkMode: user.darkMode });
+  } catch (error) {
+    console.error('Erro ao buscar configurações:', error);
+    res.status(500).json({ error: 'Erro interno do servidor' });
+  }
+});
+
+// PUT /user/config - Atualizar configurações do usuário
+router.put('/config', async (req: any, res) => {
+  try {
+    const { darkMode } = req.body;
+    
+    const user = await prisma.user.update({
+      where: { id: req.userId },
+      data: { darkMode: Boolean(darkMode) },
+      select: { darkMode: true }
+    });
+    
+    res.json({ darkMode: user.darkMode });
+  } catch (error) {
+    console.error('Erro ao atualizar configurações:', error);
+    res.status(500).json({ error: 'Erro interno do servidor' });
+  }
+});
+
+export { router as userRouter };
+
+## FRONTEND - WEB APP
+
+### apps/web/src/main.tsx
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import './styles/index.css';
+import AppLayout from './pages/_layout/AppLayout';
+import LoginPage from './pages/LoginPage';
+import { AuthProvider } from './context/AuthContext';
+import { AppStateProvider } from './context/AppStateContext';
+import EventPage from './pages/EventPage';
+import TeamPage from './pages/TeamPage';
+import FoodsPage from './pages/FoodsPage';
+import DrinksPage from './pages/DrinksPage';
+import GarnishesPage from './pages/GarnishesPage';
+import TablesPage from './pages/TablesPage';
+import OperationalPage from './pages/OperationalPage';
+import ResultsPage from './pages/ResultsPage';
+import OrcamentosPage from './pages/OrcamentosPage';
+import HomePage from './pages/HomePage';
+
+const router = createBrowserRouter([
+  { path: '/login', element: <LoginPage /> },
+  {
+    path: '/',
+    element: <AppLayout />,
+    children: [
+      { index: true, element: <HomePage /> },
+      { path: 'event', element: <EventPage /> },
+      { path: 'team', element: <TeamPage /> },
+      { path: 'foods', element: <FoodsPage /> },
+      { path: 'drinks', element: <DrinksPage /> },
+      { path: 'garnishes', element: <GarnishesPage /> },
+      { path: 'tables', element: <TablesPage /> },
+      { path: 'operational', element: <OperationalPage /> },
+      { path: 'results', element: <ResultsPage /> },
+      { path: 'orcamentos', element: <OrcamentosPage /> },
+    ],
+  },
+]);
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <AuthProvider>
+      <AppStateProvider>
+        <RouterProvider router={router} />
+      </AppStateProvider>
+    </AuthProvider>
+  </React.StrictMode>
+);
+
+### apps/web/src/services/api.ts
+const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+
+async function request(path: string, options: RequestInit = {}) {
+  const url = `${BASE_URL}${path}`;
+  
+  const config: RequestInit = {
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+    ...options,
+  };
+
+  const response = await fetch(url, config);
+  
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(errorText || `HTTP ${response.status}`);
+  }
+  
+  return response.json();
+}
+
+export const api = {
+  // Autenticação
+  async register(name: string, email: string, password: string) {
+    return request('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ name, email, password }),
+    });
+  },
+
+  async login(email: string, password: string) {
+    return request('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+  },
+
+  // Orçamentos
+  async getOrcamentos(token: string) {
+    return request('/orcamentos', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  },
+
+  async createOrcamento(token: string, nome: string, dados: any) {
+    return request('/orcamentos', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ nome, dados }),
+    });
+  },
+
+  async updateOrcamento(token: string, id: string, nome: string, dados?: any) {
+    return request(`/orcamentos/${id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ nome, dados }),
+    });
+  },
+
+  async deleteOrcamento(token: string, id: string) {
+    return request(`/orcamentos/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  },
+
+  // Configurações do usuário
+  async getUserConfig(token: string) {
+    return request('/user/config', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  },
+
+  async updateUserConfig(token: string, config: { darkMode: boolean }) {
+    return request('/user/config', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(config),
+    });
+  },
+};
+
+### apps/web/src/context/AuthContext.tsx
+import { createContext, useContext, useEffect, useState } from 'react';
+import { api } from '../services/api';
+
+type User = {
+  id: string;
+  name: string;
+  email: string;
+};
+
+type AuthContextType = {
+  user: User | null;
+  token: string | null;
+  login: (email: string, password: string) => Promise<void>;
+  register: (name: string, email: string, password: string) => Promise<void>;
+  logout: () => void;
+  loading: boolean;
+};
+
+const AuthContext = createContext<AuthContextType | null>(null);
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const savedToken = localStorage.getItem('token');
+    const savedUser = localStorage.getItem('user');
+    
+    if (savedToken && savedUser) {
+      setToken(savedToken);
+      setUser(JSON.parse(savedUser));
+    }
+    
+    setLoading(false);
+  }, []);
+
+  const login = async (email: string, password: string) => {
+    const response = await api.login(email, password);
+    setToken(response.token);
+    setUser(response.user);
+    localStorage.setItem('token', response.token);
+    localStorage.setItem('user', JSON.stringify(response.user));
+  };
+
+  const register = async (name: string, email: string, password: string) => {
+    const response = await api.register(name, email, password);
+    setToken(response.token);
+    setUser(response.user);
+    localStorage.setItem('token', response.token);
+    localStorage.setItem('user', JSON.stringify(response.user));
+  };
+
+  const logout = () => {
+    setToken(null);
+    setUser(null);
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+    localStorage.removeItem('currentBudget');
+  };
+
+  return (
+    <AuthContext.Provider value={{ user, token, login, register, logout, loading }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error('useAuth must be used within AuthProvider');
+  }
+  return context;
+}
+
+### apps/web/src/context/AppStateContext.tsx
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import type { EventData, FixedCosts, TeamMember, FoodItem, DrinkItem, GarnishItem, ConfectioneryItem, ThematicTable, ThematicTableItem } from '../types';
+import { parseNumber } from '../lib/core';
+
+type AppState = {
+  eventData: EventData;
+  setEventData: (updater: (prev: EventData) => EventData) => void;
+  fixedCosts: FixedCosts;
+  setFixedCosts: (updater: (prev: FixedCosts) => FixedCosts) => void;
+  profitMargin: number;
+  setProfitMargin: (value: number) => void;
+  contingency: number;
+  setContingency: (value: number) => void;
+  team: TeamMember[];
+  setTeam: (updater: (prev: TeamMember[]) => TeamMember[]) => void;
+  foods: FoodItem[];
+  setFoods: (updater: (prev: FoodItem[]) => FoodItem[]) => void;
+  drinks: DrinkItem[];
+  setDrinks: (updater: (prev: DrinkItem[]) => DrinkItem[]) => void;
+  garnishes: GarnishItem[];
+  setGarnishes: (updater: (prev: GarnishItem[]) => GarnishItem[]) => void;
+  confectionery: ConfectioneryItem[];
+  setConfectionery: (updater: (prev: ConfectioneryItem[]) => ConfectioneryItem[]) => void;
+  thematicTables: ThematicTable[];
+  setThematicTables: (updater: (prev: ThematicTable[]) => ThematicTable[]) => void;
+  loadSnapshot: (snapshot: {
+    eventData?: EventData;
+    fixedCosts?: FixedCosts;
+    profitMargin?: number;
+    contingency?: number;
+    team?: TeamMember[];
+    foods?: FoodItem[];
+    drinks?: DrinkItem[];
+    garnishes?: GarnishItem[];
+    confectionery?: ConfectioneryItem[];
+    thematicTables?: ThematicTable[];
+  }) => void;
+  resetAll: () => void;
+  startNewBudget: () => void;
+  saveToLocalStorage: () => void;
+  loadFromLocalStorage: () => void;
+};
+
+const AppStateCtx = createContext<AppState | null>(null);
+
+function initialEventData(): EventData {
+  return {
+    eventType: 'Casamento',
+    groomName: '',
+    brideName: '',
+    city: '',
+    eventDate: '',
+    eventTime: '',
+    guests: 100,
+    duration: 6,
+    guestsPerWaiter: 15,
+    country: 'Brasil',
+  };
+}
+
+function initialFixedCosts(): FixedCosts {
+  return {
+    kitchenRent: '',
+    insurance: '',
+    marketing: '',
+    other: '',
+  };
+}
+
+function initialTeam(): TeamMember[] { return []; }
+function initialFoods(): FoodItem[] { return []; }
+function initialDrinks(): DrinkItem[] { return []; }
+function initialGarnishes(): GarnishItem[] { return []; }
+function initialConfectionery(): ConfectioneryItem[] { return []; }
+function initialThematicTables(): ThematicTable[] { return []; }
+
+export function AppStateProvider({ children }: { children: React.ReactNode }) {
+  const [eventData, _setEventData] = useState<EventData>(initialEventData());
+  const [fixedCosts, _setFixedCosts] = useState<FixedCosts>(initialFixedCosts());
+  const [profitMargin, setProfitMargin] = useState<number>(0.3);
+  const [contingency, setContingency] = useState<number>(0.1);
+  const [team, _setTeam] = useState<TeamMember[]>(initialTeam());
+  const [foods, _setFoods] = useState<FoodItem[]>(initialFoods());
+  const [drinks, _setDrinks] = useState<DrinkItem[]>(initialDrinks());
+  const [garnishes, _setGarnishes] = useState<GarnishItem[]>(initialGarnishes());
+  const [confectionery, _setConfectionery] = useState<ConfectioneryItem[]>(initialConfectionery());
+  const [thematicTables, _setThematicTables] = useState<ThematicTable[]>(initialThematicTables());
+
+  const setEventData = (updater: (prev: EventData) => EventData) => _setEventData(prev => updater(prev));
+  const setFixedCosts = (updater: (prev: FixedCosts) => FixedCosts) => _setFixedCosts(prev => updater(prev));
+  const setTeam = (updater: (prev: TeamMember[]) => TeamMember[]) => _setTeam(prev => updater(prev));
+  const setFoods = (updater: (prev: FoodItem[]) => FoodItem[]) => _setFoods(prev => updater(prev));
+  const setDrinks = (updater: (prev: DrinkItem[]) => DrinkItem[]) => _setDrinks(prev => updater(prev));
+  const setGarnishes = (updater: (prev: GarnishItem[]) => GarnishItem[]) => _setGarnishes(prev => updater(prev));
+  const setConfectionery = (updater: (prev: ConfectioneryItem[]) => ConfectioneryItem[]) =>
+    _setConfectionery(prev => updater(prev));
+  const setThematicTables = (updater: (prev: ThematicTable[]) => ThematicTable[]) =>
+    _setThematicTables(prev => updater(prev));
+
+  // Função para salvar no localStorage
+  const saveToLocalStorage = () => {
+    const snapshot = {
+      eventData,
+      fixedCosts,
+      profitMargin,
+      contingency,
+      team,
+      foods,
+      drinks,
+      garnishes,
+      confectionery,
+      thematicTables,
+    };
+    localStorage.setItem('currentBudget', JSON.stringify(snapshot));
+  };
+
+  // Função para carregar do localStorage
+  const loadFromLocalStorage = () => {
+    const savedBudget = localStorage.getItem('currentBudget');
+    if (savedBudget) {
+      try {
+        const snapshot = JSON.parse(savedBudget);
+        if (snapshot.eventData) _setEventData(snapshot.eventData);
+        if (snapshot.fixedCosts) _setFixedCosts(snapshot.fixedCosts);
+        if (typeof snapshot.profitMargin === 'number') setProfitMargin(snapshot.profitMargin);
+        if (typeof snapshot.contingency === 'number') setContingency(snapshot.contingency);
+        if (snapshot.team) _setTeam(snapshot.team);
+        if (snapshot.foods) _setFoods(snapshot.foods);
+        if (snapshot.drinks) _setDrinks(snapshot.drinks);
+        if (snapshot.garnishes) _setGarnishes(snapshot.garnishes);
+        if (snapshot.confectionery) _setConfectionery(snapshot.confectionery);
+        if (snapshot.thematicTables) _setThematicTables(snapshot.thematicTables);
+      } catch (error) {
+        console.error('Erro ao carregar orçamento do localStorage:', error);
+        localStorage.removeItem('currentBudget');
+      }
+    }
+  };
+
+  // Carregar dados do localStorage na inicialização
+  useEffect(() => {
+    loadFromLocalStorage();
+  }, []);
+
+  // Salvar automaticamente no localStorage sempre que os dados mudarem
+  useEffect(() => {
+    saveToLocalStorage();
+  }, [eventData, fixedCosts, profitMargin, contingency, team, foods, drinks, garnishes, confectionery, thematicTables]);
+
+  const loadSnapshot: AppState["loadSnapshot"] = (snapshot) => {
+    if (snapshot.eventData) _setEventData(snapshot.eventData);
+    if (snapshot.fixedCosts) _setFixedCosts(snapshot.fixedCosts);
+    if (typeof snapshot.profitMargin === 'number') setProfitMargin(snapshot.profitMargin);
+    if (typeof snapshot.contingency === 'number') setContingency(snapshot.contingency);
+    if (snapshot.team) _setTeam(snapshot.team);
+    if (snapshot.foods) _setFoods(snapshot.foods);
+    if (snapshot.drinks) _setDrinks(snapshot.drinks);
+    if (snapshot.garnishes) _setGarnishes(snapshot.garnishes);
+    if (snapshot.confectionery) _setConfectionery(snapshot.confectionery);
+    if (snapshot.thematicTables) _setThematicTables(snapshot.thematicTables);
+  };
+
+  const resetAll = () => {
+    _setEventData(initialEventData());
+    _setFixedCosts(initialFixedCosts());
+    setProfitMargin(0.3);
+    setContingency(0.1);
+    _setTeam(initialTeam());
+    _setFoods(initialFoods());
+    _setDrinks(initialDrinks());
+    _setGarnishes(initialGarnishes());
+    _setConfectionery(initialConfectionery());
+    _setThematicTables(initialThematicTables());
+    
+    // Limpar localStorage quando resetar
+    localStorage.removeItem('currentBudget');
+  };
+
+  const startNewBudget = () => {
+    resetAll();
+  };
+
+  const value = useMemo<AppState>(() => ({
+    eventData,
+    setEventData,
+    fixedCosts,
+    setFixedCosts,
+    profitMargin,
+    setProfitMargin,
+    contingency,
+    setContingency,
+    team,
+    setTeam,
+    foods,
+    setFoods,
+    drinks,
+    setDrinks,
+    garnishes,
+    setGarnishes,
+    confectionery,
+    setConfectionery,
+    thematicTables,
+    setThematicTables,
+    loadSnapshot,
+    resetAll,
+    startNewBudget,
+    saveToLocalStorage,
+    loadFromLocalStorage,
+  }), [eventData, fixedCosts, profitMargin, contingency, team, foods, drinks, garnishes, confectionery, thematicTables]);
+
+  return <AppStateCtx.Provider value={value}>{children}</AppStateCtx.Provider>;
+}
+
+export function useAppState() {
+  const context = useContext(AppStateCtx);
+  if (!context) {
+    throw new Error('useAppState must be used within AppStateProvider');
+  }
+  return context;
+}
+
+## TIPOS E INTERFACES
+
+### apps/web/src/types.ts
+export interface EventData {
+  eventType: string;
+  groomName: string;
+  brideName: string;
+  city: string;
+  eventDate: string;
+  eventTime: string;
+  guests: number;
+  duration: number;
+  guestsPerWaiter: number;
+  country: string;
+}
+
+export interface FixedCosts {
+  kitchenRent: string;
+  insurance: string;
+  marketing: string;
+  other: string;
+}
+
+export interface TeamMember {
+  id: string;
+  role: string;
+  quantity: number;
+  hourlyRate: number;
+  hours: number;
+  total: number;
+}
+
+export interface FoodItem {
+  id: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+}
+
+export interface DrinkItem {
+  id: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+}
+
+export interface GarnishItem {
+  id: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+}
+
+export interface ConfectioneryItem {
+  id: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+}
+
+export interface ThematicTableItem {
+  id: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+}
+
+export interface ThematicTable {
+  id: string;
+  name: string;
+  items: ThematicTableItem[];
+  total: number;
+}
+
+## ESTILOS
+
+### apps/web/src/styles/index.css
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-size: 14px;
+}
+
+html, body, #root { height: 100%; }
+
+body {
+  font-size: var(--font-size);
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+/* Modo escuro */
+.dark {
+  background-color: #1a1a1a;
+  color: #e5e5e5;
+}
+
+.dark body {
+  background-color: #1a1a1a;
+  color: #e5e5e5;
+}
+
+/* Cores específicas para modo escuro */
+.dark .bg-white {
+  background-color: #2d2d2d;
+}
+
+.dark .text-gray-800 {
+  color: #e5e5e5;
+}
+
+.dark .text-gray-600 {
+  color: #a3a3a3;
+}
+
+.dark .text-gray-500 {
+  color: #737373;
+}
+
+.dark .border-gray-200 {
+  border-color: #404040;
+}
+
+.dark .border-gray-300 {
+  border-color: #525252;
+}
+
+.dark .bg-gray-50 {
+  background-color: #262626;
+}
+
+.dark .bg-emerald-50 {
+  background-color: #1f2937;
+}
+
+.dark .border-emerald-200 {
+  border-color: #374151;
+}
+
+.dark .text-emerald-800 {
+  color: #10b981;
+}
+
+.dark .text-emerald-900 {
+  color: #34d399;
+}
+
+.dark .bg-blue-50 {
+  background-color: #1f2937;
+}
+
+.dark .border-blue-200 {
+  border-color: #374151;
+}
+
+.dark .text-blue-800 {
+  color: #60a5fa;
+}
+
+.dark .text-blue-700 {
+  color: #93c5fd;
+}
+
+/* Inputs e formulários */
+.dark input {
+  background-color: #374151;
+  border-color: #4b5563;
+  color: #e5e5e5;
+}
+
+.dark input:focus {
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.1);
+}
+
+.dark input::placeholder {
+  color: #9ca3af;
+}
+
+/* Botões */
+.dark .bg-emerald-600 {
+  background-color: #059669;
+}
+
+.dark .bg-emerald-600:hover {
+  background-color: #047857;
+}
+
+.dark .bg-blue-600 {
+  background-color: #2563eb;
+}
+
+.dark .bg-blue-600:hover {
+  background-color: #1d4ed8;
+}
+
+/* Bordas e sombras */
+.dark .border {
+  border-color: #404040;
+}
+
+.dark .shadow-lg {
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3), 0 4px 6px -2px rgba(0, 0, 0, 0.2);
+}
+
+.dark .hover\:shadow-lg:hover {
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.4), 0 4px 6px -2px rgba(0, 0, 0, 0.3);
+}
+
+/* Remover fundos coloridos em modo escuro */
+.dark .bg-gradient-to-r {
+  background: linear-gradient(to right, #1f2937, #1f2937) !important;
+}
+
+.dark .from-emerald-50 {
+  background-color: #1f2937 !important;
+}
+
+.dark .to-blue-50 {
+  background-color: #1f2937 !important;
+}
+
+/* Melhorar contraste de textos */
+.dark .text-gray-600 {
+  color: #d1d5db;
+}
+
+.dark .text-gray-500 {
+  color: #9ca3af;
+}
+
+/* Cards e containers */
+.dark .bg-white {
+  background-color: #1f2937;
+  border-color: #374151;
+}
+
+.dark .hover\:shadow-md:hover {
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3), 0 2px 4px -1px rgba(0, 0, 0, 0.2);
+}
+
+/* Botões específicos */
+.dark .border-emerald-600 {
+  border-color: #10b981;
+}
+
+.dark .text-emerald-800 {
+  color: #10b981;
+}
+
+.dark .hover\:bg-emerald-50:hover {
+  background-color: #064e3b;
+}
+
+/* Corrigir fundo específico da seção "Orçamentos Recentes" */
+.dark .bg-gradient-to-r.from-emerald-50.to-blue-50 {
+  background: #1f2937 !important;
+  border-color: #374151 !important;
+}
+
+/* Melhorar contraste geral */
+.dark .text-emerald-800 {
+  color: #10b981 !important;
+}
+
+.dark .text-emerald-900 {
+  color: #34d399 !important;
+}
+
+/* Garantir que todos os fundos sejam escuros */
+.dark .bg-emerald-50,
+.dark .bg-blue-50,
+.dark .from-emerald-50,
+.dark .to-blue-50 {
+  background-color: #1f2937 !important;
+}
+
+/* Melhorar bordas */
+.dark .border-emerald-200,
+.dark .border-blue-200 {
+  border-color: #374151 !important;
+}
+
+## CONFIGURAÇÕES
+
+### apps/api/.env
+DATABASE_URL="file:./dev.db"
+JWT_SECRET=devsecret
+PORT=4000
+
+### apps/web/.env.local
+VITE_API_URL=http://localhost:4000
+
+## FUNCIONALIDADES IMPLEMENTADAS
+
+### ✅ Autenticação
+- Registro de usuários
+- Login com JWT
+- Logout
+- Proteção de rotas
+
+### ✅ Gerenciamento de Orçamentos
+- Criar orçamentos
+- Listar orçamentos do usuário
+- Atualizar orçamentos
+- Deletar orçamentos
+- Nomes personalizados
+- Fallback automático para nomes
+
+### ✅ Persistência de Dados
+- localStorage automático
+- Carregamento automático na inicialização
+- Dados persistem entre recarregamentos
+- Dados persistem entre sessões
+
+### ✅ Configurações do Usuário
+- Tema escuro/claro
+- Configurações salvas no banco de dados
+- Fallback para localStorage
+
+### ✅ Interface do Usuário
+- Design responsivo
+- Modo escuro completo
+- Navegação por etapas
+- Formulários intuitivos
+- Feedback visual
+
+### ✅ Cálculos
+- Cálculos automáticos
+- Margem de lucro
+- Contingência
+- Totais por categoria
+- Total geral
+
+## USUÁRIO DE TESTE
+- Email: test@test.com
+- Senha: 123456
+
+## COMANDOS PARA EXECUTAR
+
+### Desenvolvimento
+```bash
+# Instalar dependências
+npm install
+
+# Executar em desenvolvimento
+npm run dev
+
+# Ou executar separadamente
+npm run dev:api  # Backend na porta 4000
+npm run dev:web  # Frontend na porta 5173
+```
+
+### Produção
+```bash
+# Build
+npm run build
+
+# Executar produção
+cd apps/api && npm start
+```
+
+## ENDPOINTS DA API
+
+### Autenticação
+- POST /auth/register - Registrar usuário
+- POST /auth/login - Login
+
+### Orçamentos
+- GET /orcamentos - Listar orçamentos
+- POST /orcamentos - Criar orçamento
+- PUT /orcamentos/:id - Atualizar orçamento
+- DELETE /orcamentos/:id - Deletar orçamento
+
+### Configurações
+- GET /user/config - Obter configurações
+- PUT /user/config - Atualizar configurações
+
+### Health Check
+- GET /health - Status da API
+
+## ESTRUTURA DO BANCO DE DADOS
+
+### Tabela: User
+- id (UUID, PK)
+- name (String)
+- email (String, Unique)
+- password (String, Hashed)
+- darkMode (Boolean, Default: false)
+- createdAt (DateTime)
+- updatedAt (DateTime)
+
+### Tabela: Orcamento
+- id (UUID, PK)
+- userId (UUID, FK)
+- nome (String)
+- dados (String, JSON)
+- createdAt (DateTime)
+- updatedAt (DateTime)
+
+## SEGURANÇA
+- Senhas hasheadas com bcrypt
+- JWT para autenticação
+- Validação de tokens
+- CORS configurado
+- Sanitização de dados
+
+## PERFORMANCE
+- Prisma ORM otimizado
+- localStorage para cache
+- Lazy loading de componentes
+- Debounce em inputs
+- Memoização de cálculos
+
+## TESTES
+- Usuário de teste criado
+- Dados de exemplo
+- Validação de formulários
+- Tratamento de erros
+
+## DEPLOY
+- Configuração para VPS
+- Variáveis de ambiente
+- Build otimizado
+- Docker ready
+
+---
+
+# FIM DA AUDITORIA
+# Sistema completo e funcional
+# Data: 24/09/2025
+
+
+

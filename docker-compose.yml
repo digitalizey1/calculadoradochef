@@ -1,0 +1,45 @@
+version: '3.8'
+
+services:
+  # Banco de dados PostgreSQL
+  database:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: calculadora_chef
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: senha_super_segura
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  # Backend API
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: "postgresql://postgres:senha_super_segura@database:5432/calculadora_chef"
+      JWT_SECRET: "seu-jwt-secret-super-seguro"
+      PORT: 4000
+    ports:
+      - "4000:4000"
+    depends_on:
+      - database
+    volumes:
+      - ./apps/api:/app
+      - /app/node_modules
+
+  # Frontend Web
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
+

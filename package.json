@@ -1,0 +1,19 @@
+{
+  "name": "calculadora-do-chef-monorepo",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Monorepo for Calculadora Do Chef (web, mobile, api)",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "echo \"No tests yet\"",
+    "web:dev": "npm run dev -w apps/web",
+    "api:dev": "npm run dev -w apps/api",
+    "mobile:start": "npm run start -w apps/mobile"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT"
+}

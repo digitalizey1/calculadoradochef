@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Limpeza Forçada - Calculadora Do Chef</title>
+    <style>
+        body {
+            background: #1a1a1a;
+            color: #e5e5e5;
+            font-family: Arial, sans-serif;
+            padding: 20px;
+            text-align: center;
+        }
+        .container {
+            max-width: 600px;
+            margin: 0 auto;
+            padding: 40px;
+            border: 2px solid #404040;
+            border-radius: 10px;
+            background: #2d2d2d;
+        }
+        button {
+            background: #059669;
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 10px;
+        }
+        button:hover {
+            background: #047857;
+        }
+        .warning {
+            background: #dc2626;
+            color: white;
+            padding: 15px;
+            border-radius: 5px;
+            margin: 20px 0;
+        }
+        .success {
+            background: #059669;
+            color: white;
+            padding: 15px;
+            border-radius: 5px;
+            margin: 20px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🧹 Limpeza Forçada do Storage</h1>
+        
+        <div class="warning">
+            <strong>⚠️ ATENÇÃO:</strong> Isso vai limpar TODOS os dados salvos localmente!
+        </div>
+
+        <p>Se o tema não está funcionando corretamente, execute esta limpeza:</p>
+
+        <button onclick="clearEverything()">🧹 Limpar Tudo</button>
+        <button onclick="checkStatus()">🔍 Verificar Status</button>
+        <button onclick="goToApp()">🚀 Ir para App</button>
+
+        <div id="status"></div>
+    </div>
+
+    <script>
+        function clearEverything() {
+            console.log('🧹 Limpando tudo...');
+            
+            // Limpar storages
+            localStorage.clear();
+            sessionStorage.clear();
+            
+            // Limpar cookies
+            document.cookie.split(";").forEach(function(c) { 
+                document.cookie = c.replace(/^ +/, "").replace(/=.*/, "=;expires=" + new Date().toUTCString() + ";path=/"); 
+            });
+            
+            // Aplicar tema escuro
+            document.documentElement.classList.add('dark');
+            
+            // Mostrar resultado
+            document.getElementById('status').innerHTML = 
+                '<div class="success">✅ Limpeza concluída!<br>Recarregue a página ou clique em "Ir para App"</div>';
+        }
+
+        function checkStatus() {
+            const isDark = document.documentElement.classList.contains('dark');
+            const localStorageEmpty = localStorage.length === 0;
+            const sessionStorageEmpty = sessionStorage.length === 0;
+            
+            document.getElementById('status').innerHTML = `
+                <div style="text-align: left; background: #374151; padding: 15px; border-radius: 5px; margin: 10px 0;">
+                    <strong>Status Atual:</strong><br>
+                    • Tema escuro: ${isDark ? '✅' : '❌'}<br>
+                    • localStorage vazio: ${localStorageEmpty ? '✅' : '❌'}<br>
+                    • sessionStorage vazio: ${sessionStorageEmpty ? '✅' : '❌'}<br>
+                    • Chaves localStorage: ${Object.keys(localStorage).join(', ') || 'Nenhuma'}
+                </div>
+            `;
+        }
+
+        function goToApp() {
+            window.location.href = '/';
+        }
+
+        // Verificar status ao carregar
+        checkStatus();
+    </script>
+</body>
+</html>
+

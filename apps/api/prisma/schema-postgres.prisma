@@ -1,0 +1,38 @@
+// Schema para PostgreSQL (Produção no Render)
+// Para usar: renomeie para schema.prisma antes do deploy
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(uuid())
+  name      String
+  email     String   @unique
+  password  String
+  darkMode  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orcamentos Orcamento[]
+}
+
+model Orcamento {
+  id        String   @id @default(uuid())
+  userId    String
+  nome      String   // Nome obrigatório do orçamento
+  dados     String   // JSON com todos os dados do orçamento
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("orcamentos")
+}
+
+
